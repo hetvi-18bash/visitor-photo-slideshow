@@ -33,6 +33,7 @@ if ($path === false) {
 }
 $db = null;
 $visitorId = null;
+$otherId = null;
 
 try {
     $first = samplePhoto($path, 50, 2400);
@@ -53,12 +54,15 @@ try {
     }
 
     check(currentSlide($db) === ['jpeg' => null, 'refresh' => 1], 'Idle screen checks again in one second');
-    $firstReceipt = saveUpload($db, 'Slideshow test visitor', '', [$first], 'Surat', 'Open day');
-    $code = $firstReceipt['return_code'];
-    $record = $db->query('SELECT id, return_code_hash FROM visitors')->fetch();
+    $browserKey = bin2hex(random_bytes(32));
+    $firstReceipt = saveUpload($db, 'Slideshow test visitor', $browserKey, [$first], 'Surat', 'Open day');
+    $record = $db->query('SELECT id, browser_identity_hash FROM visitors')->fetch();
     $visitorId = $record['id'];
-    check(preg_match('/\A[A-F0-9]{24}\z/', $code) === 1, 'New visitor receives a return code');
-    check(hash('sha256', $code) === $record['return_code_hash'], 'Database stores the return code hash');
+    check($firstReceipt === ['photo_count' => 1, 'previous_count' => 0], 'First visit queues a photo and needs no return code');
+    check(
+        hash_hmac('sha256', 'slideshow test visitor', $browserKey) === $record['browser_identity_hash'],
+        'Database stores a derived browser identity'
+    );
 
     $slide = currentSlide($db);
     check($slide['jpeg'] === $first && $slide['refresh'] === SLIDE_SECONDS, 'First photo starts for five seconds');
@@ -72,8 +76,8 @@ try {
         $legacy['jpeg'] === $first && $legacy['name'] === null && $legacy['city'] === null && $legacy['visit_note'] === null,
         'Earlier photo-only consent keeps personal details off the display'
     );
-    $returnReceipt = saveUpload($db, 'Returning test visitor', $code, [$second], null, 'Back for the demo');
-    check($returnReceipt === ['photo_count' => 1, 'previous_count' => 1, 'return_code' => null], 'Returning visit queues the previous photo');
+    $returnReceipt = saveUpload($db, 'Slideshow  TEST visitor', $browserKey, [$second], null, 'Back for the demo');
+    check($returnReceipt === ['photo_count' => 1, 'previous_count' => 1], 'Same browser and name queue the previous photo');
     check(currentSlide($db)['jpeg'] === $first, 'New upload does not interrupt the active photo');
 
     $expire = 'UPDATE slideshow_state SET ends_at = NOW(6) WHERE id = 1';
@@ -83,27 +87,41 @@ try {
     $previous = currentSlide($db);
     check($previous['jpeg'] === $first, 'Previous photo follows');
     check(
-        $previous['name'] === 'Returning test visitor' && $previous['city'] === null
+        $previous['name'] === 'Slideshow  TEST visitor' && $previous['city'] === null
             && $previous['visit_note'] === 'Back for the demo',
         'Previous photos use the updated details and omit a cleared field'
     );
 
-    try {
-        $unknownCode = str_repeat($code[0] === 'A' ? 'B' : 'A', 24);
-        saveUpload($db, 'Unknown visitor', $unknownCode, [$second]);
-        check(false, 'Reject unknown return code without queuing photos');
-    } catch (UploadError) {
-        $count = (int) $db->query('SELECT COUNT(*) FROM slideshow_queue')->fetchColumn();
-        check($count === 1, 'Reject unknown return code without queuing photos');
-    }
+    $db->exec($expire);
+    $loop = currentSlide($db);
+    check($loop['jpeg'] === $first && $loop['refresh'] === 1, 'Saved photos keep playing when the upload queue empties');
+    check(currentSlide($db)['jpeg'] === $first, 'The loop keeps the photo until its slot ends');
+    $expireLoop = 'UPDATE slideshow_state SET loop_ends_at = NOW(6) WHERE id = 1';
+    $db->exec($expireLoop);
+    check(currentSlide($db)['jpeg'] === $second, 'Loop advances to the next saved photo');
+    $db->exec($expireLoop);
+    check(currentSlide($db)['jpeg'] === $first, 'Loop wraps to the first photo');
 
-    $db->prepare('DELETE FROM visitors WHERE id = ?')->execute([$visitorId]);
+    $otherReceipt = saveUpload($db, 'Slideshow test visitor', bin2hex(random_bytes(32)), [$second]);
+    $otherId = $db->query('SELECT MAX(id) FROM visitors')->fetchColumn();
+    check($otherReceipt['previous_count'] === 0 && $otherId !== $visitorId, 'Same name in a different browser is a separate visitor');
+    $priority = currentSlide($db);
+    check($priority['jpeg'] === $second && $priority['refresh'] === SLIDE_SECONDS, 'New upload interrupts the background loop');
+    saveUpload($db, 'Slideshow test visitor', $browserKey, [$first]);
+    $db->exec($expire);
+    check(currentSlide($db)['jpeg'] === $first, 'Returning visitor’s new photo enters the queue');
+    saveUpload($db, 'Slideshow test visitor', $browserKey, [$second]);
+    $db->exec($expire);
+    check(currentSlide($db)['jpeg'] === $second, 'New uploads take priority over earlier-photo replays');
+
+    $db->prepare('DELETE FROM visitors WHERE id IN (?, ?)')->execute([$visitorId, $otherId]);
     $visitorId = null;
+    $otherId = null;
     check((int) $db->query('SELECT COUNT(*) FROM photos')->fetchColumn() === 0, 'Withdrawal removes stored photos');
     check(currentSlide($db) === ['jpeg' => null, 'refresh' => 1], 'Withdrawal removes queued and active slides');
 } finally {
-    if ($visitorId !== null) {
-        $db->prepare('DELETE FROM visitors WHERE id = ?')->execute([$visitorId]);
+    if ($visitorId !== null || $otherId !== null) {
+        $db->prepare('DELETE FROM visitors WHERE id IN (?, ?)')->execute([$visitorId, $otherId]);
     }
     unlink($path);
 }

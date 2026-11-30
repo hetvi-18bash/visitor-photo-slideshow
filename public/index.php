@@ -6,10 +6,11 @@ require __DIR__ . '/../app/bootstrap.php';
 require __DIR__ . '/../app/uploads.php';
 
 sendPageHeaders();
+$secure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
 session_start([
     'use_strict_mode' => 1,
     'cookie_httponly' => true,
-    'cookie_secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+    'cookie_secure' => $secure,
     'cookie_samesite' => 'Strict',
     'cache_limiter' => '',
 ]);
@@ -20,16 +21,17 @@ unset($_SESSION['receipt']);
 $name = '';
 $city = '';
 $visitNote = '';
-$code = '';
 $errorMessage = null;
+$browserKey = $_COOKIE['visitor_browser'] ?? '';
+if (!is_string($browserKey) || preg_match('/\A[a-f0-9]{64}\z/', $browserKey) !== 1) {
+    // Keep the same identity on open form tabs until the browser receives its cookie.
+    $browserKey = $_SESSION['browser_key'] ??= bin2hex(random_bytes(32));
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $name = is_string($_POST['name'] ?? null) ? trim($_POST['name']) : '';
     $city = is_string($_POST['city'] ?? null) ? trim($_POST['city']) : '';
     $visitNote = is_string($_POST['visit_note'] ?? null) ? trim($_POST['visit_note']) : '';
-    $submittedCode = $_POST['return_code'] ?? '';
-    $code = is_string($submittedCode) ? strtoupper(trim($submittedCode)) : '';
-    $validCode = $code === '' || preg_match('/\A[A-F0-9]{24}\z/', $code) === 1;
 
     try {
         $bodyLimit = ini_parse_quantity((string) ini_get('post_max_size'));
@@ -48,17 +50,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (preg_match('/\A[^\p{C}]{0,140}\z/u', $visitNote) !== 1) {
             throw new UploadError('Enter a visit note with up to 140 characters.');
         }
-        if (!is_string($submittedCode) || !$validCode) {
-            throw new UploadError('Enter the 24-character return code, or leave it blank for a first visit.');
-        }
         if (($_POST['consent'] ?? null) !== 'photos-and-details') {
             throw new UploadError('Review the consent below and agree before uploading photos.');
         }
 
         $photos = normalizePhotos($_FILES['photos'] ?? []);
         $_SESSION['receipt'] = saveUpload(
-            db(), $name, $code, $photos, $city === '' ? null : $city, $visitNote === '' ? null : $visitNote
+            db(), $name, $browserKey, $photos, $city === '' ? null : $city, $visitNote === '' ? null : $visitNote
         );
+        setcookie('visitor_browser', $browserKey, [
+            'expires' => time() + 365 * 24 * 60 * 60,
+            'secure' => $secure,
+            'httponly' => true,
+            'samesite' => 'Strict',
+        ]);
         unset($_SESSION['csrf']);
         session_write_close();
         header('Location: ./', true, 303);
@@ -66,9 +71,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (UploadError $error) {
         http_response_code(422);
         $errorMessage = $error->getMessage();
-        if (!$validCode) {
-            $code = '';
-        }
     } catch (Throwable $error) {
         logFailure($error);
         http_response_code(503);
@@ -89,63 +91,61 @@ session_write_close();
     <div class="shell">
         <header class="top">
             <strong>Visitor Photo Slideshow</strong>
-            <a href="display.php" target="_blank" rel="noopener">Open display<span aria-hidden="true"> ↗</span></a>
+            <a class="display-link" href="display.php" target="_blank" rel="noopener">Open display<span aria-hidden="true"> ↗</span></a>
         </header>
-        <main class="card">
-            <h1>Add your photos</h1>
-            <p class="intro">Share up to three photos to appear on the event screen.</p>
-            <?php if ($errorMessage !== null): ?>
-                <p class="notice error" role="alert"><?= escape($errorMessage) ?></p>
-            <?php elseif ($receipt !== null): ?>
-                <div class="notice" role="status">
-                    <p><strong><?= $receipt['photo_count'] === 1 ? 'Photo queued' : $receipt['photo_count'] . ' photos queued' ?>.</strong>
-                    <?php if ($receipt['previous_count'] > 0): ?>
-                        <?= $receipt['previous_count'] ?> from your earlier visits will follow.
-                    <?php endif; ?>
-                    </p>
-                    <?php if ($receipt['return_code'] !== null): ?>
-                        <p>Save this private code for your next visit.</p>
-                        <p><code><?= escape($receipt['return_code']) ?></code></p>
-                    <?php endif; ?>
+        <main class="layout" aria-labelledby="page-title">
+            <div class="intro">
+                <h1 id="page-title">Share your<br class="wide-break"> photos.</h1>
+                <p>Send up to three photos to the event screen. New uploads go to the queue, and saved photos keep playing between uploads.</p>
+                <div class="returning">
+                    <h2>Been here before?</h2>
+                    <p>Use the same name in this browser to play your earlier photos after your new ones.</p>
                 </div>
-            <?php endif; ?>
-            <form method="post" enctype="multipart/form-data">
-                <input type="hidden" name="csrf" value="<?= escape($csrf) ?>">
-                <div class="field">
-                    <label for="name">Your name</label>
-                    <input id="name" name="name" autocomplete="name" value="<?= escape($name) ?>" required>
-                </div>
-                <div class="field">
-                    <label for="return_code">Return code <span class="optional">(optional)</span></label>
-                    <input id="return_code" name="return_code" autocomplete="off" maxlength="24" spellcheck="false" value="<?= escape($code) ?>" aria-describedby="code-hint">
-                    <p class="hint" id="code-hint">Enter your code to include photos from earlier visits.</p>
-                </div>
-                <fieldset class="details" aria-describedby="details-hint">
-                    <legend>Public display details</legend>
-                    <p class="hint" id="details-hint">Your name appears with every photo. The fields below are optional. On a return visit, leave a field blank to remove that detail from the display.</p>
-                    <div class="detail-fields">
-                        <div class="field">
-                            <label for="city">City</label>
-                            <input id="city" name="city" autocomplete="off" value="<?= escape($city) ?>">
-                        </div>
-                        <div class="field">
-                            <label for="visit_note">Visit note</label>
-                            <input id="visit_note" name="visit_note" autocomplete="off" value="<?= escape($visitNote) ?>" aria-describedby="note-hint">
-                            <p class="hint" id="note-hint">Up to 140 characters. Keep private information out of this field.</p>
-                        </div>
+            </div>
+            <section class="card" aria-label="Photo upload">
+                <?php if ($errorMessage !== null): ?>
+                    <p class="notice error" role="alert"><?= escape($errorMessage) ?> Select your photos again before retrying.</p>
+                <?php elseif ($receipt !== null): ?>
+                    <div class="notice" role="status">
+                        <p><strong><?= $receipt['photo_count'] === 1 ? 'Photo queued' : $receipt['photo_count'] . ' photos queued' ?>.</strong>
+                        <?php if ($receipt['previous_count'] > 0): ?>
+                            <?= $receipt['previous_count'] ?> from your earlier visits will follow.
+                        <?php endif; ?>
+                        </p>
                     </div>
-                </fieldset>
-                <div class="field">
-                    <label for="photos">Photos</label>
-                    <input id="photos" name="photos[]" type="file" accept="image/jpeg,image/png" multiple required aria-describedby="photo-hint">
-                    <p class="hint" id="photo-hint">JPEG or PNG, up to 5 MiB per photo.</p>
-                </div>
-                <label class="consent">
-                    <input type="checkbox" name="consent" value="photos-and-details" required>
-                    <span>I have permission from everyone pictured and agree to show my new and previous photos with my name and any details I entered on the public event screen. I can ask the operator to remove them.</span>
-                </label>
-                <button type="submit">Upload photos</button>
-            </form>
+                <?php endif; ?>
+                <form method="post" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf" value="<?= escape($csrf) ?>">
+                    <div class="field">
+                        <label for="name">Your name</label>
+                        <input id="name" name="name" autocomplete="name" value="<?= escape($name) ?>" required>
+                    </div>
+                    <div class="field">
+                        <label for="photos">Photos</label>
+                        <input id="photos" name="photos[]" type="file" accept="image/jpeg,image/png" multiple required aria-describedby="photo-hint">
+                        <p class="hint" id="photo-hint">Up to 3 JPG or PNG files, 5 MB each.</p>
+                    </div>
+                    <fieldset class="details">
+                        <legend>Public details <span class="optional">(optional)</span></legend>
+                        <div class="detail-fields">
+                            <div class="field">
+                                <label for="city">City</label>
+                                <input id="city" name="city" autocomplete="off" value="<?= escape($city) ?>">
+                            </div>
+                            <div class="field">
+                                <label for="visit_note">Visit note</label>
+                                <input id="visit_note" name="visit_note" autocomplete="off" value="<?= escape($visitNote) ?>" aria-describedby="note-hint">
+                                <p class="hint" id="note-hint">Up to 140 characters.</p>
+                            </div>
+                        </div>
+                    </fieldset>
+                    <label class="consent">
+                        <input type="checkbox" name="consent" value="photos-and-details" required>
+                        <span>Everyone pictured has given me permission. I agree to show my new and earlier photos, name, and any details I enter in the public slideshow. I can ask the operator to remove them.</span>
+                    </label>
+                    <button type="submit">Upload photos</button>
+                </form>
+            </section>
         </main>
     </div>
 </body>

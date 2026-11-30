@@ -99,16 +99,13 @@ function normalizePhoto(string $path, string $label): string
 function saveUpload(
     PDO $db,
     string $name,
-    string $returnCode,
+    string $browserKey,
     array $photos,
     ?string $city = null,
     ?string $visitNote = null
 ): array {
-    $newVisitor = $returnCode === '';
-    if ($newVisitor) {
-        $returnCode = strtoupper(bin2hex(random_bytes(12)));
-    }
-    $hash = hash('sha256', $returnCode);
+    $normalizedName = mb_strtolower(preg_replace('/\s+/u', ' ', $name), 'UTF-8');
+    $hash = hash_hmac('sha256', trim($normalizedName), $browserKey);
 
     $db->beginTransaction();
     try {
@@ -116,19 +113,17 @@ function saveUpload(
         if ($stateId === false) {
             throw new RuntimeException('The slideshow state is missing. Import the schema.');
         }
+        $lookup = $db->prepare('SELECT id FROM visitors WHERE browser_identity_hash = ? FOR UPDATE');
+        $lookup->execute([$hash]);
+        $visitorId = $lookup->fetchColumn();
+        $newVisitor = $visitorId === false;
         if ($newVisitor) {
             $create = $db->prepare(
-                'INSERT INTO visitors (name, city, visit_note, return_code_hash, display_consent) VALUES (?, ?, ?, ?, TRUE)'
+                'INSERT INTO visitors (name, city, visit_note, browser_identity_hash, display_consent) VALUES (?, ?, ?, ?, TRUE)'
             );
             $create->execute([$name, $city, $visitNote, $hash]);
             $visitorId = (int) $db->lastInsertId();
         } else {
-            $lookup = $db->prepare('SELECT id FROM visitors WHERE return_code_hash = ? FOR UPDATE');
-            $lookup->execute([$hash]);
-            $visitorId = $lookup->fetchColumn();
-            if ($visitorId === false) {
-                throw new UploadError('That return code was not found. Check it and try again.');
-            }
             $update = $db->prepare(
                 'UPDATE visitors SET name = ?, city = ?, visit_note = ?, display_consent = TRUE WHERE id = ?'
             );
@@ -150,8 +145,8 @@ function saveUpload(
         $previousCount = 0;
         if (!$newVisitor) {
             $previous = $db->prepare(
-                'INSERT INTO slideshow_queue (photo_id)
-                 SELECT id FROM photos WHERE visitor_id = ? AND id < ? ORDER BY id'
+                'INSERT INTO slideshow_queue (photo_id, is_new_upload)
+                 SELECT id, FALSE FROM photos WHERE visitor_id = ? AND id < ? ORDER BY id'
             );
             $previous->execute([$visitorId, $firstPhotoId]);
             $previousCount = $previous->rowCount();
@@ -167,6 +162,5 @@ function saveUpload(
     return [
         'photo_count' => count($photos),
         'previous_count' => $previousCount,
-        'return_code' => $newVisitor ? $returnCode : null,
     ];
 }
