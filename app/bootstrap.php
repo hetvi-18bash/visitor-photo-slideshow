@@ -10,7 +10,7 @@ const SLIDE_SECONDS = 5;
 
 function db(): PDO
 {
-    $path = dirname(__DIR__) . '/.env';
+    $path = getenv('VISITOR_SLIDESHOW_CONFIG') ?: dirname(__DIR__) . '/.env';
     $config = is_readable($path) ? parse_ini_file($path, false, INI_SCANNER_RAW) : false;
     if ($config === false || empty($config['DB_NAME']) || empty($config['DB_USER'])) {
         throw new RuntimeException('Complete the database settings in .env.');

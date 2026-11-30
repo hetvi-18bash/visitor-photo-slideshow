@@ -106,7 +106,10 @@ function saveUpload(PDO $db, string $name, string $returnCode, array $photos): a
 
     $db->beginTransaction();
     try {
-        $db->query('SELECT id FROM slideshow_state WHERE id = 1 FOR UPDATE')->fetch();
+        $stateId = $db->query('SELECT id FROM slideshow_state WHERE id = 1 FOR UPDATE')->fetchColumn();
+        if ($stateId === false) {
+            throw new RuntimeException('The slideshow state is missing. Import the schema.');
+        }
         if ($newVisitor) {
             $create = $db->prepare('INSERT INTO visitors (name, return_code_hash) VALUES (?, ?)');
             $create->execute([$name, $hash]);
@@ -143,7 +146,9 @@ function saveUpload(PDO $db, string $name, string $returnCode, array $photos): a
         }
         $db->commit();
     } catch (Throwable $error) {
-        $db->rollBack();
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
         throw $error;
     }
 

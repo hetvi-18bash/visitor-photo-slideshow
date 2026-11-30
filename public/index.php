@@ -18,14 +18,18 @@ $csrf = $_SESSION['csrf'];
 $receipt = $_SESSION['receipt'] ?? null;
 unset($_SESSION['receipt']);
 $name = '';
+$code = '';
 $errorMessage = null;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $name = is_string($_POST['name'] ?? null) ? trim($_POST['name']) : '';
-    $code = is_string($_POST['return_code'] ?? null) ? strtoupper(trim($_POST['return_code'])) : '';
+    $submittedCode = $_POST['return_code'] ?? '';
+    $code = is_string($submittedCode) ? strtoupper(trim($submittedCode)) : '';
+    $validCode = $code === '' || preg_match('/\A[A-F0-9]{24}\z/', $code) === 1;
 
     try {
-        if ($_POST === [] && $_FILES === [] && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+        $bodyLimit = ini_parse_quantity((string) ini_get('post_max_size'));
+        if ($bodyLimit > 0 && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > $bodyLimit) {
             throw new UploadError('The upload was too large. Choose up to three photos of 5 MiB each.');
         }
         if (!is_string($_POST['csrf'] ?? null) || !hash_equals($csrf, $_POST['csrf'])) {
@@ -34,7 +38,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($name === '' || preg_match('/\A[^\p{C}]{1,80}\z/u', $name) !== 1) {
             throw new UploadError('Enter a name with 1 to 80 characters.');
         }
-        if ($code !== '' && preg_match('/\A[A-F0-9]{24}\z/', $code) !== 1) {
+        if (!is_string($submittedCode) || !$validCode) {
             throw new UploadError('Enter the 24-character return code, or leave it blank for a first visit.');
         }
         if (($_POST['consent'] ?? null) !== 'yes') {
@@ -50,6 +54,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (UploadError $error) {
         http_response_code(422);
         $errorMessage = $error->getMessage();
+        if (!$validCode) {
+            $code = '';
+        }
     } catch (Throwable $error) {
         logFailure($error);
         http_response_code(503);
@@ -94,11 +101,11 @@ session_write_close();
                 <input type="hidden" name="csrf" value="<?= escape($csrf) ?>">
                 <div class="field">
                     <label for="name">Your name</label>
-                    <input id="name" name="name" autocomplete="name" maxlength="80" value="<?= escape($name) ?>" required>
+                    <input id="name" name="name" autocomplete="name" value="<?= escape($name) ?>" required>
                 </div>
                 <div class="field">
                     <label for="return_code">Return code <span class="optional">(optional)</span></label>
-                    <input id="return_code" name="return_code" autocomplete="off" maxlength="24" spellcheck="false" aria-describedby="code-hint">
+                    <input id="return_code" name="return_code" autocomplete="off" maxlength="24" spellcheck="false" value="<?= escape($code) ?>" aria-describedby="code-hint">
                     <p class="hint" id="code-hint">Enter your code to include photos from earlier visits.</p>
                 </div>
                 <div class="field">

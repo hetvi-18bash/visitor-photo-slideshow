@@ -49,7 +49,9 @@ function currentSlide(PDO $db): array
         $db->commit();
         return ['jpeg' => $jpeg === false ? null : $jpeg, 'refresh' => (int) ceil($remaining / 1_000_000)];
     } catch (Throwable $error) {
-        $db->rollBack();
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
         throw $error;
     }
 }
