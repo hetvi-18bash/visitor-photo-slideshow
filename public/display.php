@@ -27,7 +27,20 @@ try {
 </head>
 <body>
     <?php if ($slide['jpeg'] !== null): ?>
-        <img alt="Photo shared by a visitor" src="data:image/jpeg;base64,<?= base64_encode($slide['jpeg']) ?>">
+        <figure class="slide">
+            <img alt="Photo shared by a visitor" src="data:image/jpeg;base64,<?= base64_encode($slide['jpeg']) ?>">
+            <?php if ($slide['name'] !== null): ?>
+                <figcaption class="slide-caption">
+                    <h1><?= escape($slide['name']) ?></h1>
+                    <?php if ($slide['city'] !== null): ?>
+                        <p class="slide-city"><?= escape($slide['city']) ?></p>
+                    <?php endif; ?>
+                    <?php if ($slide['visit_note'] !== null): ?>
+                        <p class="slide-note"><?= escape($slide['visit_note']) ?></p>
+                    <?php endif; ?>
+                </figcaption>
+            <?php endif; ?>
+        </figure>
     <?php else: ?>
         <main class="waiting">
             <h1><?= $available ? 'Visitor Photo Slideshow' : 'Slideshow unavailable' ?></h1>

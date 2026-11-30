@@ -18,11 +18,15 @@ $csrf = $_SESSION['csrf'];
 $receipt = $_SESSION['receipt'] ?? null;
 unset($_SESSION['receipt']);
 $name = '';
+$city = '';
+$visitNote = '';
 $code = '';
 $errorMessage = null;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $name = is_string($_POST['name'] ?? null) ? trim($_POST['name']) : '';
+    $city = is_string($_POST['city'] ?? null) ? trim($_POST['city']) : '';
+    $visitNote = is_string($_POST['visit_note'] ?? null) ? trim($_POST['visit_note']) : '';
     $submittedCode = $_POST['return_code'] ?? '';
     $code = is_string($submittedCode) ? strtoupper(trim($submittedCode)) : '';
     $validCode = $code === '' || preg_match('/\A[A-F0-9]{24}\z/', $code) === 1;
@@ -38,15 +42,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($name === '' || preg_match('/\A[^\p{C}]{1,80}\z/u', $name) !== 1) {
             throw new UploadError('Enter a name with 1 to 80 characters.');
         }
+        if (preg_match('/\A[^\p{C}]{0,60}\z/u', $city) !== 1) {
+            throw new UploadError('Enter a city with up to 60 characters.');
+        }
+        if (preg_match('/\A[^\p{C}]{0,140}\z/u', $visitNote) !== 1) {
+            throw new UploadError('Enter a visit note with up to 140 characters.');
+        }
         if (!is_string($submittedCode) || !$validCode) {
             throw new UploadError('Enter the 24-character return code, or leave it blank for a first visit.');
         }
-        if (($_POST['consent'] ?? null) !== 'yes') {
-            throw new UploadError('Consent is required before photos can be shown.');
+        if (($_POST['consent'] ?? null) !== 'photos-and-details') {
+            throw new UploadError('Review the consent below and agree before uploading photos.');
         }
 
         $photos = normalizePhotos($_FILES['photos'] ?? []);
-        $_SESSION['receipt'] = saveUpload(db(), $name, $code, $photos);
+        $_SESSION['receipt'] = saveUpload(
+            db(), $name, $code, $photos, $city === '' ? null : $city, $visitNote === '' ? null : $visitNote
+        );
         unset($_SESSION['csrf']);
         session_write_close();
         header('Location: ./', true, 303);
@@ -108,14 +120,29 @@ session_write_close();
                     <input id="return_code" name="return_code" autocomplete="off" maxlength="24" spellcheck="false" value="<?= escape($code) ?>" aria-describedby="code-hint">
                     <p class="hint" id="code-hint">Enter your code to include photos from earlier visits.</p>
                 </div>
+                <fieldset class="details" aria-describedby="details-hint">
+                    <legend>Public display details</legend>
+                    <p class="hint" id="details-hint">Your name appears with every photo. The fields below are optional. On a return visit, leave a field blank to remove that detail from the display.</p>
+                    <div class="detail-fields">
+                        <div class="field">
+                            <label for="city">City</label>
+                            <input id="city" name="city" autocomplete="off" value="<?= escape($city) ?>">
+                        </div>
+                        <div class="field">
+                            <label for="visit_note">Visit note</label>
+                            <input id="visit_note" name="visit_note" autocomplete="off" value="<?= escape($visitNote) ?>" aria-describedby="note-hint">
+                            <p class="hint" id="note-hint">Up to 140 characters. Keep private information out of this field.</p>
+                        </div>
+                    </div>
+                </fieldset>
                 <div class="field">
                     <label for="photos">Photos</label>
                     <input id="photos" name="photos[]" type="file" accept="image/jpeg,image/png" multiple required aria-describedby="photo-hint">
                     <p class="hint" id="photo-hint">JPEG or PNG, up to 5 MiB per photo.</p>
                 </div>
                 <label class="consent">
-                    <input type="checkbox" name="consent" value="yes" required>
-                    <span>I have permission from everyone pictured and agree to show my new and previous photos on the public event screen. I can ask the operator to remove them.</span>
+                    <input type="checkbox" name="consent" value="photos-and-details" required>
+                    <span>I have permission from everyone pictured and agree to show my new and previous photos with my name and any details I entered on the public event screen. I can ask the operator to remove them.</span>
                 </label>
                 <button type="submit">Upload photos</button>
             </form>

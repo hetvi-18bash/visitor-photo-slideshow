@@ -1,0 +1,4 @@
+ALTER TABLE visitors
+    ADD COLUMN city VARCHAR(60) NULL AFTER name,
+    ADD COLUMN visit_note VARCHAR(140) NULL AFTER city,
+    ADD COLUMN display_consent BOOLEAN NOT NULL DEFAULT FALSE AFTER visit_note;

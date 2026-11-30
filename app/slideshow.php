@@ -41,13 +41,20 @@ function currentSlide(PDO $db): array
         }
 
         $photo = $db->prepare(
-            'SELECT photos.jpeg FROM slideshow_queue
-             JOIN photos ON photos.id = slideshow_queue.photo_id WHERE slideshow_queue.id = ?'
+            'SELECT photos.jpeg,
+                    IF(visitors.display_consent, visitors.name, NULL) AS name,
+                    IF(visitors.display_consent, visitors.city, NULL) AS city,
+                    IF(visitors.display_consent, visitors.visit_note, NULL) AS visit_note
+             FROM slideshow_queue
+             JOIN photos ON photos.id = slideshow_queue.photo_id
+             JOIN visitors ON visitors.id = photos.visitor_id
+             WHERE slideshow_queue.id = ?'
         );
         $photo->execute([$queueId]);
-        $jpeg = $photo->fetchColumn();
+        $slide = $photo->fetch();
         $db->commit();
-        return ['jpeg' => $jpeg === false ? null : $jpeg, 'refresh' => (int) ceil($remaining / 1_000_000)];
+        return ($slide === false ? ['jpeg' => null] : $slide)
+            + ['refresh' => (int) ceil($remaining / 1_000_000)];
     } catch (Throwable $error) {
         if ($db->inTransaction()) {
             $db->rollBack();

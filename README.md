@@ -1,6 +1,6 @@
 # Visitor Photo Slideshow
 
-A local PHP application that collects visitor photos and shows them on an event screen. Visitors can use a private return code to include photos from earlier visits.
+A local PHP application that collects visitor photos and shows them on an event screen with the visitor’s name and any city or visit note they choose to share. Visitors can use a private return code to include photos from earlier visits.
 
 ## Stack
 
@@ -31,10 +31,12 @@ A local PHP application that collects visitor photos and shows them on an event 
 
 6. Open the [upload form](http://localhost:8000/) and select **Open display**. Move the display tab to the TV or second monitor and enter full screen. Leave the server running for the session.
 
+For a database created with the earlier schema, select it in phpMyAdmin and import `database/add-display-details.sql` once. New installations only need `database/schema.sql`. Existing records stay in place. Their personal details appear only after the visitor submits the updated consent form.
+
 ## Demo
 
-1. Upload a JPEG or PNG with your name and consent, then save the return code shown on the confirmation page.
-2. Watch the photo on the event display for five seconds.
+1. Upload a JPEG or PNG with your name, an optional city and visit note, and consent. Save the return code shown on the confirmation page.
+2. Watch the photo and its caption on the event display for five seconds.
 3. Upload a different photo using the same return code. The new photo appears first, followed by the earlier one.
 4. In phpMyAdmin, open the database to see how visitor, photo, and queue records are related.
 
@@ -52,9 +54,10 @@ Local verification used PHP 8.4.28 and MariaDB 11.4.10.
 
 | Check | Result |
 | --- | --- |
-| PHP integration checks | 13 passed, including image conversion, return-code hashing, queue order, and withdrawal |
+| PHP integration checks | 16 passed, including image conversion, return-code hashing, queue order, caption consent, and withdrawal |
 | HTTP upload and display | Passed first visit, returning visit, the first idle refresh, and playback order. The measured slide duration was 5.12 seconds. |
 | Concurrent uploads | Two PHP server processes accepted overlapping submissions. Both batches were queued and visitors with the same name remained separate. |
 | Invalid requests | The server rejected missing consent, an expired form, invalid image contents, an oversized file, and an oversized request. A mixed batch left no saved photos, and a rejected photo preserved the visitor’s return code for retry. |
 | Desktop browser and phpMyAdmin | Edge opened the upload form and display, submitted a test photo, and rendered it automatically. A phpMyAdmin login showed the assignment database. |
+| Public captions | Edge rendered the photo with the name, city, and visit note. A request from the earlier photo-only form was rejected. |
 | Physical TV or second monitor | Rehearse full-screen playback on the presentation hardware. |

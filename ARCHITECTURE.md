@@ -20,9 +20,9 @@ flowchart LR
 
 | Table | Purpose |
 | --- | --- |
-| `visitors` | A visitor ID, the name entered at the first visit, and the SHA-256 hash of the private return code |
+| `visitors` | A visitor ID, current display name and optional city and note, consent to show those details, and the SHA-256 hash of the private return code |
 | `photos` | A visitor ID and the normalized JPEG bytes for each accepted photo |
 | `slideshow_queue` | An ordered list of photo IDs awaiting playback. The same photo can appear again on another visit. |
 | `slideshow_state` | One row holding the current queue ID and its end time. Upload and display transactions acquire this row first. |
 
-An upload decodes and validates its entire batch before opening the transaction. The transaction finds or creates the visitor, saves all photos, and inserts the new and previous photos in playback order. The display transaction keeps the current slide until its deadline, removes expired entries, and starts the next queued photo. With an empty queue it returns a one-second refresh interval.
+An upload decodes and validates its entire batch before opening the transaction. The transaction finds or creates the visitor, saves their display details and photos, and inserts the new and previous photos in playback order. The display transaction keeps the current slide until its deadline, removes expired entries, and starts the next queued photo. It only returns a caption if the visitor has consented to share their details. With an empty queue it returns a one-second refresh interval.

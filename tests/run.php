@@ -53,7 +53,7 @@ try {
     }
 
     check(currentSlide($db) === ['jpeg' => null, 'refresh' => 1], 'Idle screen checks again in one second');
-    $firstReceipt = saveUpload($db, 'Slideshow test visitor', '', [$first]);
+    $firstReceipt = saveUpload($db, 'Slideshow test visitor', '', [$first], 'Surat', 'Open day');
     $code = $firstReceipt['return_code'];
     $record = $db->query('SELECT id, return_code_hash FROM visitors')->fetch();
     $visitorId = $record['id'];
@@ -61,8 +61,18 @@ try {
     check(hash('sha256', $code) === $record['return_code_hash'], 'Database stores the return code hash');
 
     $slide = currentSlide($db);
-    check($slide === ['jpeg' => $first, 'refresh' => SLIDE_SECONDS], 'First photo starts for five seconds');
-    $returnReceipt = saveUpload($db, 'Slideshow test visitor', $code, [$second]);
+    check($slide['jpeg'] === $first && $slide['refresh'] === SLIDE_SECONDS, 'First photo starts for five seconds');
+    check(
+        $slide['name'] === 'Slideshow test visitor' && $slide['city'] === 'Surat' && $slide['visit_note'] === 'Open day',
+        'Consented name and details are paired with the photo'
+    );
+    $db->prepare('UPDATE visitors SET display_consent = FALSE WHERE id = ?')->execute([$visitorId]);
+    $legacy = currentSlide($db);
+    check(
+        $legacy['jpeg'] === $first && $legacy['name'] === null && $legacy['city'] === null && $legacy['visit_note'] === null,
+        'Earlier photo-only consent keeps personal details off the display'
+    );
+    $returnReceipt = saveUpload($db, 'Returning test visitor', $code, [$second], null, 'Back for the demo');
     check($returnReceipt === ['photo_count' => 1, 'previous_count' => 1, 'return_code' => null], 'Returning visit queues the previous photo');
     check(currentSlide($db)['jpeg'] === $first, 'New upload does not interrupt the active photo');
 
@@ -70,7 +80,13 @@ try {
     $db->exec($expire);
     check(currentSlide($db)['jpeg'] === $second, 'New photo plays next');
     $db->exec($expire);
-    check(currentSlide($db)['jpeg'] === $first, 'Previous photo follows');
+    $previous = currentSlide($db);
+    check($previous['jpeg'] === $first, 'Previous photo follows');
+    check(
+        $previous['name'] === 'Returning test visitor' && $previous['city'] === null
+            && $previous['visit_note'] === 'Back for the demo',
+        'Previous photos use the updated details and omit a cleared field'
+    );
 
     try {
         $unknownCode = str_repeat($code[0] === 'A' ? 'B' : 'A', 24);

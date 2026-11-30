@@ -96,8 +96,14 @@ function normalizePhoto(string $path, string $label): string
     return $jpeg;
 }
 
-function saveUpload(PDO $db, string $name, string $returnCode, array $photos): array
-{
+function saveUpload(
+    PDO $db,
+    string $name,
+    string $returnCode,
+    array $photos,
+    ?string $city = null,
+    ?string $visitNote = null
+): array {
     $newVisitor = $returnCode === '';
     if ($newVisitor) {
         $returnCode = strtoupper(bin2hex(random_bytes(12)));
@@ -111,8 +117,10 @@ function saveUpload(PDO $db, string $name, string $returnCode, array $photos): a
             throw new RuntimeException('The slideshow state is missing. Import the schema.');
         }
         if ($newVisitor) {
-            $create = $db->prepare('INSERT INTO visitors (name, return_code_hash) VALUES (?, ?)');
-            $create->execute([$name, $hash]);
+            $create = $db->prepare(
+                'INSERT INTO visitors (name, city, visit_note, return_code_hash, display_consent) VALUES (?, ?, ?, ?, TRUE)'
+            );
+            $create->execute([$name, $city, $visitNote, $hash]);
             $visitorId = (int) $db->lastInsertId();
         } else {
             $lookup = $db->prepare('SELECT id FROM visitors WHERE return_code_hash = ? FOR UPDATE');
@@ -121,6 +129,10 @@ function saveUpload(PDO $db, string $name, string $returnCode, array $photos): a
             if ($visitorId === false) {
                 throw new UploadError('That return code was not found. Check it and try again.');
             }
+            $update = $db->prepare(
+                'UPDATE visitors SET name = ?, city = ?, visit_note = ?, display_consent = TRUE WHERE id = ?'
+            );
+            $update->execute([$name, $city, $visitNote, $visitorId]);
         }
 
         $insert = $db->prepare('INSERT INTO photos (visitor_id, jpeg) VALUES (?, ?)');
